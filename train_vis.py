@@ -18,12 +18,55 @@ import torch.optim as optim
 from torch.utils.data import DataLoader
 from torchvision import datasets, transforms
 from torchvision.transforms import ToTensor
-import matplotlib.pyplot as plt
-import matplotlib
-matplotlib.use('TkAgg')
-from matplotlib.gridspec import GridSpec
 import numpy as np
 from collections import defaultdict
+import sys
+import os
+
+# 默认使用非交互式后端（最安全）
+GUI_AVAILABLE = False
+import matplotlib
+matplotlib.use('Agg')  # 先设置为非交互式后端
+import matplotlib.pyplot as plt
+from matplotlib.gridspec import GridSpec
+
+# 配置中文字体支持（即使在非 GUI 模式下也配置，用于保存图片）
+font_names = [
+    'Microsoft YaHei',    # 微软雅黑（推荐）
+    'SimHei',              # 黑体
+    'KaiTi',               # 楷体
+    'FangSong',            # 仿宋
+    'SimSun',              # 宋体
+    'NSimSun',             # 新宋体
+    'PMingLiU',            # 细明体
+    'MingLiU',             # 细明体
+    'DFKai-SB',            # 标楷体
+    'Arial Unicode MS',    # Arial  Unicode
+]
+matplotlib.rcParams['font.family'] = ['sans-serif']
+matplotlib.rcParams['font.sans-serif'] = font_names
+matplotlib.rcParams['axes.unicode_minus'] = False  # 解决负号显示问题
+
+# 尝试检测是否可以使用 GUI 模式
+# 注意：在某些环境下，即使 TkAgg 可用，创建窗口也可能导致崩溃
+# 所以默认不启用 GUI 模式，除非用户明确设置环境变量
+if os.environ.get('ENABLE_GUI', '0') == '1':
+    try:
+        # 尝试切换到 TkAgg 后端
+        matplotlib.use('TkAgg', force=True)
+        # 测试是否可以创建窗口
+        import tkinter as tk
+        root = tk.Tk()
+        root.destroy()
+        GUI_AVAILABLE = True
+        print("已启用 GUI 模式（通过 ENABLE_GUI=1 环境变量）")
+    except Exception as e:
+        print(f"警告: 无法启用 GUI 模式，将继续使用无 GUI 模式: {e}")
+        GUI_AVAILABLE = False
+        # 切换回 Agg 后端
+        matplotlib.use('Agg', force=True)
+else:
+    print("使用无 GUI 模式（设置 ENABLE_GUI=1 可启用实时可视化）")
 
 
 # ==================== 指标计算函数（不依赖 sklearn）====================
@@ -455,6 +498,58 @@ class Visualizer:
         plt.show()
 
 
+class DummyVisualizer:
+    """
+    无 GUI 模式下的虚拟可视化器
+    所有方法都不执行任何操作，用于在无法创建 GUI 窗口时使用
+    """
+    
+    # 类别名称
+    class_names = [
+        'T恤/上衣', '裤子', '套头衫', '裙子', '外套',
+        '凉鞋', '衬衫', '运动鞋', '包', '短靴'
+    ]
+    
+    def __init__(self, num_epochs=5):
+        self.num_epochs = num_epochs
+        # 存储数据（即使不显示也保存，用于后续可能的保存）
+        self.train_losses = []
+        self.train_accs = []
+        self.val_losses = []
+        self.val_accs = []
+        self.val_loss_batch_indices = []
+        self.val_loss_values = []
+        self.confusion_matrix = None
+        
+    def update_loss_curve(self, batch_idx, train_loss, current_epoch):
+        self.train_losses.append(train_loss)
+        
+    def update_acc_curve(self, epoch, train_acc, val_acc):
+        self.train_accs.append(train_acc)
+        self.val_accs.append(val_acc)
+        
+    def update_sample_grid(self, images, predictions, labels):
+        pass
+        
+    def update_confusion_matrix(self, y_true, y_pred):
+        self.confusion_matrix = np.zeros((10, 10), dtype=int)
+        for t, p in zip(y_true, y_pred):
+            self.confusion_matrix[t, p] += 1
+        
+    def update_title(self, current_epoch, best_val_acc=None, is_finished=False):
+        pass
+            
+    def record_val_loss(self, batch_idx, val_loss):
+        self.val_loss_batch_indices.append(batch_idx)
+        self.val_loss_values.append(val_loss)
+        
+    def flush(self):
+        pass
+        
+    def freeze(self):
+        pass
+
+
 # ==================== 训练器类定义 ====================
 
 class Trainer:
@@ -797,6 +892,12 @@ def main():
     else:
         print(f'使用 GPU 训练: {torch.cuda.get_device_name(0)}')
     
+    # 显示 GUI 状态
+    if GUI_AVAILABLE:
+        print('可视化模式: 实时 GUI 可视化')
+    else:
+        print('可视化模式: 无 GUI 模式（仅命令行输出）')
+    
     # 创建模型
     print('\n创建 SimpleCNN 模型...')
     model = SimpleCNN()
@@ -811,10 +912,17 @@ def main():
     # 准备数据
     trainer.prepare_data()
     
-    # 创建可视化器
-    visualizer = Visualizer(num_epochs=5)
-    visualizer.update_title(1)
-    visualizer.flush()
+    # 创建可视化器（根据 GUI 是否可用选择）
+    if GUI_AVAILABLE:
+        try:
+            visualizer = Visualizer(num_epochs=5)
+            visualizer.update_title(1)
+            visualizer.flush()
+        except Exception as e:
+            print(f"警告: 创建 GUI 可视化器失败，将使用无 GUI 模式: {e}")
+            visualizer = DummyVisualizer(num_epochs=5)
+    else:
+        visualizer = DummyVisualizer(num_epochs=5)
     
     # 开始训练
     all_labels, all_preds = trainer.train(visualizer)
@@ -830,13 +938,14 @@ def main():
     # 打印各类别详细指标
     print_class_metrics(all_labels, all_preds)
     
-    # 更新可视化标题为完成状态
-    visualizer.update_title(5, trainer.best_val_acc, is_finished=True)
-    visualizer.flush()
-    
-    # 保持窗口
-    print('关闭图形窗口以退出程序...')
-    visualizer.freeze()
+    # 如果是 GUI 模式，更新可视化标题
+    if GUI_AVAILABLE and isinstance(visualizer, Visualizer):
+        visualizer.update_title(5, trainer.best_val_acc, is_finished=True)
+        visualizer.flush()
+        print('关闭图形窗口以退出程序...')
+        visualizer.freeze()
+    else:
+        print('无 GUI 模式，程序已完成。')
 
 
 if __name__ == '__main__':

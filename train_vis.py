@@ -23,14 +23,11 @@ from collections import defaultdict
 import sys
 import os
 
-# 默认使用非交互式后端（最安全）
+# 默认优先尝试 GUI 模式，如果失败则静默 fallback 到无窗口模式
 GUI_AVAILABLE = False
 import matplotlib
-matplotlib.use('Agg')  # 先设置为非交互式后端
-import matplotlib.pyplot as plt
-from matplotlib.gridspec import GridSpec
 
-# 配置中文字体支持（即使在非 GUI 模式下也配置，用于保存图片）
+# 配置中文字体支持（先配置，后端切换后仍有效）
 font_names = [
     'Microsoft YaHei',    # 微软雅黑（推荐）
     'SimHei',              # 黑体
@@ -41,32 +38,27 @@ font_names = [
     'PMingLiU',            # 细明体
     'MingLiU',             # 细明体
     'DFKai-SB',            # 标楷体
-    'Arial Unicode MS',    # Arial  Unicode
+    'Arial Unicode MS',    # Arial Unicode
 ]
 matplotlib.rcParams['font.family'] = ['sans-serif']
 matplotlib.rcParams['font.sans-serif'] = font_names
 matplotlib.rcParams['axes.unicode_minus'] = False  # 解决负号显示问题
 
-# 尝试检测是否可以使用 GUI 模式
-# 注意：在某些环境下，即使 TkAgg 可用，创建窗口也可能导致崩溃
-# 所以默认不启用 GUI 模式，除非用户明确设置环境变量
-if os.environ.get('ENABLE_GUI', '0') == '1':
-    try:
-        # 尝试切换到 TkAgg 后端
-        matplotlib.use('TkAgg', force=True)
-        # 测试是否可以创建窗口
-        import tkinter as tk
-        root = tk.Tk()
-        root.destroy()
-        GUI_AVAILABLE = True
-        print("已启用 GUI 模式（通过 ENABLE_GUI=1 环境变量）")
-    except Exception as e:
-        print(f"警告: 无法启用 GUI 模式，将继续使用无 GUI 模式: {e}")
-        GUI_AVAILABLE = False
-        # 切换回 Agg 后端
-        matplotlib.use('Agg', force=True)
-else:
-    print("使用无 GUI 模式（设置 ENABLE_GUI=1 可启用实时可视化）")
+# 优先尝试 TkAgg 后端（支持实时弹窗）
+try:
+    matplotlib.use('TkAgg')
+    # 测试 tkinter 模块是否可导入（不创建实际窗口）
+    import tkinter as tk
+    GUI_AVAILABLE = True
+    print("已启用 GUI 实时可视化模式")
+except Exception as e:
+    # GUI 不可用时，静默切换到 Agg 后端
+    GUI_AVAILABLE = False
+    matplotlib.use('Agg', force=True)
+    print(f"GUI 模式不可用，使用无窗口模式: {e}")
+
+import matplotlib.pyplot as plt
+from matplotlib.gridspec import GridSpec
 
 
 # ==================== 指标计算函数（不依赖 sklearn）====================
